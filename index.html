@@ -125,7 +125,11 @@ textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12p
 .ocv::-webkit-outer-spin-button,.ocv::-webkit-inner-spin-button{-webkit-appearance:none}
 .ocp{height:60px;border-radius:10px;border:none;background:var(--accent);color:var(--accent-ink);font-family:var(--display);font-size:26px;font-weight:700}
 .ocm{height:38px;border-radius:10px;border:2px solid var(--line);background:none;font-family:var(--display);font-size:18px;font-weight:700;color:var(--mute)}
-.ocl{font-size:12px;line-height:1.3}
+.ocr{margin-top:4px}
+.oc .tp{display:flex;justify-content:space-between;gap:6px;padding:4px 0;font-size:14px;border-top:1px solid var(--line)}
+.oc .tp span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.oc .tp .num{font-size:13px;color:var(--mute)}
+.oc .subrow{font-size:13px}
 .rmore{display:flex;gap:8px;padding:6px 4px 10px;border-bottom:1px solid var(--line)}
 .rrow{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
 .rrow .tog{flex:1;min-width:0;display:flex;align-items:center;gap:12px;background:none;border:none;text-align:left;padding:10px 4px}
@@ -175,7 +179,7 @@ textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12p
 <body>
 <div id="app"></div>
 <script>
-const APP_VERSION='v2.1';
+const APP_VERSION='v2.2';
 const KEY='ultimate-elo:v1';
 const CATS=['overall','3v3','5v5','7v7'];
 const CATNAME={overall:'Overall','3v3':'3v3','5v5':'5v5','7v7':'7v7'};
@@ -564,6 +568,12 @@ function rrMembers(nt,tm){ // everyone on a team; if the teams were made on an e
   const all=[...tm.players,...(tm.subs||[])].filter(id=>S.players.some(p=>p.id===id));
   return nt.date===today()?all.filter(hereId):all;
 }
+function rosterRows(nt,tm,c){ // a team's players, strongest first, subs last and tagged
+  const mem=rrMembers(nt,tm), subs=new Set(tm.subs||[]);
+  const byR=(a,b)=>effR(b,c)-effR(a,c);
+  const row=(i,sb)=>`<div class="tp ${sb?'subrow':''}"><span>${esc(pname(i))}${sb?' <em class="subtag">sub</em>':''}</span><span class="num">${Math.round(effR(i,c))}</span></div>`;
+  return mem.filter(i=>!subs.has(i)).sort(byR).map(i=>row(i,false)).join('')+mem.filter(i=>subs.has(i)).sort(byR).map(i=>row(i,true)).join('');
+}
 function commitGame(A,B,n,m,label){ // one place that saves every kind of game
   const sA=parseInt($('sA').value,10), sB=parseInt($('sB').value,10);
   UI.sA=isNaN(sA)?0:sA; UI.sB=isNaN(sB)?0:sB;
@@ -805,6 +815,7 @@ function vRR(mode){
     const avg=ids=>ids.length?ids.reduce((q,i)=>q+effR(i,c),0)/ids.length:0, pa=Math.round(100/(1+Math.pow(10,(avg(mb)-avg(ma))/400)));
     h+=`<p style="margin:12px 0 0"><b>${esc(A.name)}</b> vs <b>${esc(B.name)}</b> · ${nt.n}v${nt.n}</p>
     <div class="bar" aria-label="Win chance"><div class="l" style="flex:${pa} 1 0">${pa}%</div><div class="d" style="flex:${100-pa} 1 0">${100-pa}%</div></div>
+    <div class="tcols" style="margin-top:10px"><div class="tcol lt"><div class="th"><b>${esc(A.name)}</b><span class="small">${ma.length} · avg ${Math.round(avg(ma))}</span></div>${rosterRows(nt,A,c)}</div><div class="tcol dk"><div class="th"><b>${esc(B.name)}</b><span class="small">${mb.length} · avg ${Math.round(avg(mb))}</span></div>${rosterRows(nt,B,c)}</div></div>
     ${ma.length<nt.n||mb.length<nt.n?`<p class="warnline">${ma.length<nt.n?esc(A.name)+' has only '+ma.length:esc(B.name)+' has only '+mb.length} here, and ${nt.n}v${nt.n} needs ${nt.n} on each side.</p>`:''}
     ${scoreBox(A.name,B.name)}
     <button class="btn full" onclick="rrRecord()">Record game</button>`;
@@ -877,7 +888,7 @@ function vOdo(){
       <input class="ocv" type="number" inputmode="numeric" min="0" value="${UI.odoS[i]}" aria-label="${esc(tm.name)} score" oninput="odoType(${i},this.value)">
       <button class="ocp" onclick="odoAdj(${i},1)" aria-label="${esc(tm.name)} plus one">+1</button>
       <button class="ocm" onclick="odoAdj(${i},-1)" aria-label="${esc(tm.name)} minus one">&minus;1</button>
-      <span class="small mute ocl">${mem.map(id=>esc(pname(id))).join(', ')}</span></div>`;}).join('')}</div>
+      <div class="ocr"><div class="small mute" style="margin-bottom:2px">${mem.length} players</div>${rosterRows(nt,tm,c)}</div></div>`;}).join('')}</div>
   <p style="margin:12px 0 0"><button class="btn full" onclick="odoRecord()">Record O-D-Off game</button></p>
   <p style="margin:8px 0 0"><button class="btn ghost" onclick="odoReset()">Reset counters</button></p>`;
   const rec=S.games.filter(g=>g.odo).sort((x,y)=>y.t-x.t).slice(0,4);
@@ -899,6 +910,7 @@ function vOD(){
   h+=`<p style="margin:8px 0 0"><b>${f}v${f}: ${verdict}</b> · O-line ${Oa.length} (avg ${Math.round(aO)}) vs D-line ${Da.length} (avg ${Math.round(aD)})</p>
   <div class="bar" aria-label="Win chance"><div class="l" style="flex:${pa} 1 0">${pa}%</div><div class="d" style="flex:${100-pa} 1 0">${100-pa}%</div></div>
   <p class="small mute" style="margin:0">The lines aren't balanced on purpose, so the bar shows who's favored. The favored line gains little for a win and the other line gains more for an upset. O-line is logged as Light and D-line as Dark.</p>
+  <div class="tcols" style="margin-top:10px">${[[Oa,'lt','O-line',aO],[Da,'dk','D-line',aD]].map(([pl,cls,label,a])=>`<div class="tcol ${cls}"><div class="th"><b>${label}</b><span class="small">${pl.length} · avg ${Math.round(a)}</span></div>${[...pl].sort((x,y)=>effR(y.id,c)-effR(x.id,c)).map(p=>`<div class="tp"><span>${esc(p.name)}</span><span class="num">${Math.round(effR(p.id,c))}</span></div>`).join('')}</div>`).join('')}</div>
   <h3 id="logbox">Score</h3>${scoreBox('O-line','D-line')}
   <button class="btn full" onclick="odRecord()">Record game</button>`;
   return h;
