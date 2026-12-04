@@ -118,6 +118,14 @@ textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12p
 .counts b{font-family:var(--display);font-size:20px}
 .rrow .lsel{gap:6px}
 .rrow .lb{width:40px;height:38px;font-size:18px;border-radius:8px}
+.odo{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.oc{display:flex;flex-direction:column;align-items:stretch;gap:6px;background:var(--surface);border:2px solid var(--line);border-radius:12px;padding:10px 8px;min-width:0}
+.ocn{font-family:var(--display);font-size:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ocv{width:100%;min-width:0;text-align:center;font-family:var(--display);font-size:44px;font-weight:700;line-height:1;border:none;background:none;color:var(--ink);padding:2px 0;-moz-appearance:textfield}
+.ocv::-webkit-outer-spin-button,.ocv::-webkit-inner-spin-button{-webkit-appearance:none}
+.ocp{height:60px;border-radius:10px;border:none;background:var(--accent);color:var(--accent-ink);font-family:var(--display);font-size:26px;font-weight:700}
+.ocm{height:38px;border-radius:10px;border:2px solid var(--line);background:none;font-family:var(--display);font-size:18px;font-weight:700;color:var(--mute)}
+.ocl{font-size:12px;line-height:1.3}
 .rmore{display:flex;gap:8px;padding:6px 4px 10px;border-bottom:1px solid var(--line)}
 .rrow{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
 .rrow .tog{flex:1;min-width:0;display:flex;align-items:center;gap:12px;background:none;border:none;text-align:left;padding:10px 4px}
@@ -167,12 +175,12 @@ textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12p
 <body>
 <div id="app"></div>
 <script>
-const APP_VERSION='v2.0';
+const APP_VERSION='v2.1';
 const KEY='ultimate-elo:v1';
 const CATS=['overall','3v3','5v5','7v7'];
 const CATNAME={overall:'Overall','3v3':'3v3','5v5':'5v5','7v7':'7v7'};
 let S={players:[],games:[],settings:{k:32,start:1000,mov:true},out:{},hereDate:'',injured:{},lines:{},night:null};
-let UI={tab:'board',cat:'overall',pid:null,pcat:'overall',assign:{},tn:0,tg:0,tm:null,lf:7,field:0,sel:null,lmode:'elo',mA:null,mB:null,showSched:false,rmore:null,rrn:3,rrt:0,rredit:false,rract:0,pendingM:null,sA:0,sB:0,confirm:null,msg:'',err:false,editG:null,sync:'loading',unlock:false,lockMsg:'',imp:''};
+let UI={tab:'board',cat:'overall',pid:null,pcat:'overall',assign:{},tn:0,tg:0,tm:null,lf:7,field:0,sel:null,lmode:'elo',mA:null,mB:null,showSched:false,rmore:null,odoSel:[],odoS:[0,0,0],odoNid:null,rrn:3,rrt:0,rredit:false,rract:0,pendingM:null,sA:0,sB:0,confirm:null,msg:'',err:false,editG:null,sync:'loading',unlock:false,lockMsg:'',imp:''};
 let P=null;
 
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -184,7 +192,7 @@ const catFor=n=>n===3?'3v3':n===5?'5v5':n===7?'7v7':'overall';
 /* ---------- shared storage (Supabase) ---------- */
 const SB_URL='https://ggesapuymmsdwrdphcgf.supabase.co';
 const SB_KEY='sb_publishable_LaDLspYK52C-MaruN7dttA_OEwwkDeR'; // publishable key: safe to be public
-const PASS_KEY='ulti-elo-pass', CACHE_KEY='ulti-elo-cache', OLD_KEY='ultimate-elo:v1';
+const ODO_KEY='ulti-elo-odo', PASS_KEY='ulti-elo-pass', CACHE_KEY='ulti-elo-cache', OLD_KEY='ultimate-elo:v1';
 let V=0, PASS=null, loaded=false, saving=false, dirty=false;
 const today=()=>new Date().toLocaleDateString('en-CA');
 const isHere=p=>!S.out[p.id]&&!S.injured[p.id];
@@ -285,6 +293,34 @@ function compute(){
   });
   const games=[...S.games].sort((a,b)=>a.t-b.t);
   for(const g of games){
+    if(g.teams){ // three-team game (O-D-Off): every pair of teams is compared by total score
+      const T=g.teams; if(!T.every(t=>t.ids.every(i=>R[i]))) continue;
+      const n=g.n||5, fmt=n+'v'+n, cats=['overall']; if(CATS.includes(fmt)) cats.push(fmt);
+      D[g.id]={};
+      for(const c of cats){
+        const av=T.map(t=>t.ids.length?t.ids.reduce((x,i)=>x+R[i][c],0)/t.ids.length:start), sum=T.map(()=>0);
+        for(let a=0;a<T.length;a++) for(let b=a+1;b<T.length;b++){
+          const e=1/(1+Math.pow(10,(av[b]-av[a])/400)), sa=T[a].s, sb=T[b].s, res=sa>sb?1:sa<sb?0:0.5;
+          const mult=mov?1+0.5*Math.abs(sa-sb)/(Math.max(sa,sb)||1):1, d=mult*(res-e);
+          sum[a]+=d; sum[b]-=d;
+        }
+        T.forEach((t,ti)=>t.ids.forEach(i=>{
+          const d=(N[i][c]<10?1.5:1)*k*sum[ti]/(T.length-1); // split across the two comparisons so one game moves ratings about like a normal game
+          R[i][c]+=d; N[i][c]++; H[i][c].push(R[i][c]); (D[g.id][i]=D[g.id][i]||{})[c]=d;
+        }));
+        for(let a=0;a<T.length;a++) for(let b=0;b<T.length;b++){
+          if(a===b) continue;
+          const sa=T[a].s, sb=T[b].s, sc=sa>sb?1:sa<sb?0:0.5;
+          T[a].ids.forEach(i=>{
+            const r=ST[i].rec[c]; r.pf+=sa; r.pa+=sb; if(sc===1)r.w++; else if(sc===0)r.l++; else r.t++;
+            const bump=(map,o)=>{const m=map[o]=map[o]||{w:0,l:0,t:0}; if(sc===1)m.w++; else if(sc===0)m.l++; else m.t++;};
+            T[a].ids.forEach(o=>{ if(o!==i) bump(ST[i].mates[c],o); });
+            T[b].ids.forEach(o=>bump(ST[i].opps[c],o));
+          });
+        }
+      }
+      continue;
+    }
     if(![...g.A,...g.B].every(i=>R[i])) continue;
     const n=g.n||g.A.length, fmt=n+'v'+n; // n = players on the field per side, which can be smaller than the roster
     const cats=['overall']; if(CATS.includes(fmt)) cats.push(fmt);
@@ -558,6 +594,13 @@ function cancelEdit(){UI.editG=null;render();}
 function saveGame(id){
   if(!canEdit()) return;
   const g=S.games.find(g=>g.id===id); if(!g){UI.editG=null;return render();}
+  if(g.teams){
+    const v=g.teams.map((_,i)=>parseInt($('eS'+i).value,10));
+    if(v.some(x=>isNaN(x)||x<0)||v.every(x=>x===0)){UI.msg='Enter every score as a whole number.';UI.err=true;return render();}
+    const ch=g.teams.some((t,i)=>t.s!==v[i]); g.teams.forEach((t,i)=>t.s=v[i]); UI.editG=null;
+    if(ch){compute();save();UI.msg='Scores changed to '+v.join('-')+'. Every rating was recalculated.';} else UI.msg='No change.';
+    UI.err=false; return render();
+  }
   const a=parseInt($('eA').value,10), b=parseInt($('eB').value,10);
   if(isNaN(a)||isNaN(b)||a<0||b<0||(a===0&&b===0)){UI.msg='Enter both scores as whole numbers.';UI.err=true;return render();}
   const changed=g.sA!==a||g.sB!==b;
@@ -670,7 +713,7 @@ function vPlayer(){
     ${table(st.opps[c],'Against opponents')}
     <h3>Edit player</h3>
     <div class="add"><input type="text" id="rn" value="${esc(p.name)}" aria-label="Player name"><button class="btn ghost" onclick="renamePlayer('${id}')">Rename</button></div>
-    <p style="margin-top:10px">${S.games.some(g=>g.A.includes(id)||g.B.includes(id))
+    <p style="margin-top:10px">${S.games.some(g=>(g.teams?g.teams.flatMap(t=>t.ids):[...g.A,...g.B]).includes(id))
       ?'<span class="small mute">Delete this player\'s games to remove them from the roster.</span>'
       :`<button class="btn ghost ${UI.confirm==='p'+id?'warn':''}" onclick="delPlayer('${id}')">${UI.confirm==='p'+id?'Tap again to delete':'Remove from roster'}</button>`}</p>`;
 }
@@ -790,6 +833,57 @@ function scoreBox(la,lb){
   return `<div class="scores"><div><div class="lbl"><span class="sw lt"></span>${esc(la)} score</div><div class="step"><button onclick="step('A',-1)" aria-label="${esc(la)} minus one">&minus;</button><input id="sA" type="number" inputmode="numeric" min="0" value="${UI.sA}" oninput="UI.sA=+this.value"><button onclick="step('A',1)" aria-label="${esc(la)} plus one">+</button></div></div>
   <div><div class="lbl"><span class="sw dk"></span>${esc(lb)} score</div><div class="step"><button onclick="step('B',-1)" aria-label="${esc(lb)} minus one">&minus;</button><input id="sB" type="number" inputmode="numeric" min="0" value="${UI.sB}" oninput="UI.sB=+this.value"><button onclick="step('B',1)" aria-label="${esc(lb)} plus one">+</button></div></div></div>`;
 }
+function odoSave(){lsSet(ODO_KEY,JSON.stringify({nid:S.night?S.night.id:null,sel:UI.odoSel,s:UI.odoS}));}
+function odoToggle(k){ // choose which three teams are playing
+  const sel=UI.odoSel, i=sel.indexOf(k);
+  if(i>=0) sel.splice(i,1); else {sel.push(k); if(sel.length>3) sel.shift();}
+  UI.odoS=[0,0,0]; odoSave(); render();
+}
+function odoAdj(slot,d){UI.odoS[slot]=Math.max(0,(+UI.odoS[slot]||0)+d); odoSave(); render();}
+function odoType(slot,v){UI.odoS[slot]=Math.max(0,parseInt(v,10)||0); odoSave();}
+function odoReset(){UI.odoS=[0,0,0]; odoSave(); render();}
+function odoMake(){ // three balanced teams of five in one tap
+  if(!canEdit()) return;
+  UI.rrn=5; UI.rrt=3; UI.odoSel=[0,1,2]; UI.odoS=[0,0,0]; makeRR(); if(S.night) {UI.odoNid=S.night.id; odoSave();}
+}
+function odoRecord(){
+  if(!canEdit()) return;
+  const nt=rrState();
+  if(!nt||UI.odoSel.length!==3||UI.odoSel.some(k=>!nt.teams[k])){UI.msg='Pick the three teams that are playing.';UI.err=true;return render();}
+  const teams=UI.odoSel.map((k,i)=>({tid:nt.teams[k].id,name:nt.teams[k].name,ids:rrMembers(nt,nt.teams[k]),s:Math.max(0,parseInt(UI.odoS[i],10)||0)}));
+  const bad=teams.find(t=>t.ids.length<nt.n);
+  if(bad){UI.msg=`${bad.name} has only ${bad.ids.length} here, and ${nt.n}v${nt.n} needs ${nt.n}.`;UI.err=true;return render();}
+  if(teams.every(t=>t.s===0)){UI.msg='Enter the scores first.';UI.err=true;return render();}
+  S.games.push({id:uid(),t:Date.now(),n:nt.n,odo:true,teams});
+  compute(); save();
+  UI.msg='O-D-Off recorded: '+teams.map(t=>t.name+' '+t.s).join(', ')+'.'; UI.err=false; UI.odoS=[0,0,0]; odoSave(); render();
+}
+function vOdo(){
+  const nt=rrState(), here=S.players.filter(isHere).length;
+  let h=`<p class="small mute" style="margin:0 0 8px">Three teams rotate through O, D and off, and each rep gives a point to whoever wins it. Keep a running count for each team, or type the totals at the end, then record one game. Every pair of teams is compared by total score.</p>`;
+  if(!nt||nt.teams.length<3){
+    return h+`<p class="mute">O-D-Off needs three teams.${nt?` Tonight's set only has ${nt.teams.length}.`:''}</p>
+    ${here>=15?`<p><button class="btn full" onclick="odoMake()">Make 3 balanced teams of 5</button></p>`:`<p class="warnline">That needs 15 players and ${here} ${here===1?'is':'are'} here today.</p>`}
+    <p class="small mute">Or use <button class="linkbtn" onclick="setLmode('custom')">Custom teams</button> or <button class="linkbtn" onclick="setLmode('elo')">Elo teams</button> and choose 3 teams.</p>`;
+  }
+  if(UI.odoNid!==nt.id){UI.odoNid=nt.id;UI.odoSel=nt.teams.length===3?[0,1,2]:[];UI.odoS=[0,0,0];odoSave();}
+  if(nt.teams.length>3){
+    h+=`<div class="lbl">Which three teams are playing?</div><div class="seg">${nt.teams.map((t,k)=>`<button class="${UI.odoSel.includes(k)?'on':''}" onclick="odoToggle(${k})">${esc(t.name)}</button>`).join('')}</div>`;
+  }
+  if(UI.odoSel.length!==3) return h+`<p class="mute">Pick three teams.</p>`;
+  const c=catFor(nt.n);
+  h+=`<div class="odo">${UI.odoSel.map((k,i)=>{const tm=nt.teams[k], mem=rrMembers(nt,tm), av=mem.length?Math.round(mem.reduce((x,id)=>x+effR(id,c),0)/mem.length):'-';
+    return `<div class="oc"><b class="ocn">${esc(tm.name)}</b><span class="small mute">avg ${av}</span>
+      <input class="ocv" type="number" inputmode="numeric" min="0" value="${UI.odoS[i]}" aria-label="${esc(tm.name)} score" oninput="odoType(${i},this.value)">
+      <button class="ocp" onclick="odoAdj(${i},1)" aria-label="${esc(tm.name)} plus one">+1</button>
+      <button class="ocm" onclick="odoAdj(${i},-1)" aria-label="${esc(tm.name)} minus one">&minus;1</button>
+      <span class="small mute ocl">${mem.map(id=>esc(pname(id))).join(', ')}</span></div>`;}).join('')}</div>
+  <p style="margin:12px 0 0"><button class="btn full" onclick="odoRecord()">Record O-D-Off game</button></p>
+  <p style="margin:8px 0 0"><button class="btn ghost" onclick="odoReset()">Reset counters</button></p>`;
+  const rec=S.games.filter(g=>g.odo).sort((x,y)=>y.t-x.t).slice(0,4);
+  if(rec.length) h+=`<h3>Recent O-D-Off games</h3>`+rec.map(g=>`<div class="match"><span>${g.teams.map(t=>`${esc(t.name)} <b>${t.s}</b>`).join(' &middot; ')}</span></div>`).join('')+`<p class="small mute" style="margin:6px 0 0">Fix a score or remove a game on the Games tab.</p>`;
+  return h;
+}
 function vOD(){
   const f=UI.lf||7, c=catFor(f);
   const Oa=S.players.filter(p=>S.lines[p.id]==='O'&&isHere(p)), Da=S.players.filter(p=>S.lines[p.id]==='D'&&isHere(p));
@@ -814,8 +908,8 @@ function vLog(){
   let h=`<h2>Log game</h2>`;
   if(!S.players.length) return h+`<p class="mute">Add your players on the <button class="linkbtn" onclick="go('roster')">Roster</button> tab first.</p>`;
   h+=`<p class="mute" style="margin:0 0 10px"><b>${here}</b> playing today${hurtN?` (${hurtN} injured, left out)`:''}. <button class="linkbtn" onclick="go('roster')">Change who's out</button></p>
-  <div class="seg"><button class="${UI.lmode==='elo'?'on':''}" onclick="setLmode('elo')">Elo teams</button><button class="${UI.lmode==='custom'?'on':''}" onclick="setLmode('custom')">Custom teams</button><button class="${UI.lmode==='od'?'on':''}" onclick="setLmode('od')">O vs D</button></div>`;
-  return h+(UI.lmode==='od'?vOD():vRR(UI.lmode==='custom'?'custom':'elo'));
+  <div class="seg"><button class="${UI.lmode==='elo'?'on':''}" onclick="setLmode('elo')">Elo teams</button><button class="${UI.lmode==='custom'?'on':''}" onclick="setLmode('custom')">Custom teams</button><button class="${UI.lmode==='od'?'on':''}" onclick="setLmode('od')">O vs D</button><button class="${UI.lmode==='odo'?'on':''}" onclick="setLmode('odo')">O-D-Off</button></div>`;
+  return h+(UI.lmode==='od'?vOD():UI.lmode==='odo'?vOdo():vRR(UI.lmode==='custom'?'custom':'elo'));
 }
 
 function vGames(){
@@ -824,6 +918,15 @@ function vGames(){
   for(const g of gs){
     const d=new Date(g.t).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
     if(d!==last){h+=`<div class="date">${d}</div>`;last=d;}
+    if(g.teams){
+      const ed3=UI.editG===g.id, D3=P.D[g.id]||{}, top=Math.max(...g.teams.map(t=>t.s)), n3=g.n||5;
+      const nms=ids=>ids.map(i=>{const dl=D3[i]&&D3[i].overall; return `${esc(pname(i))}${dl!=null?` <span class="delta ${dl>=0?'pos':'neg'}">${dl>=0?'+':''}${dl.toFixed(0)}</span>`:''}`;}).join(', ');
+      const sc3=ed3?`<span class="sc">${g.teams.map((t,i)=>`<input id="eS${i}" class="se" type="number" inputmode="numeric" min="0" value="${t.s}" aria-label="${esc(t.name)} score">`).join(' &ndash; ')}</span>`:`<span class="sc">${g.teams.map(t=>t.s).join(' &ndash; ')}</span>`;
+      const bt3=ed3?`<span class="gb"><button class="btn sm" onclick="saveGame('${g.id}')">Save</button><button class="btn ghost sm" onclick="cancelEdit()">Cancel</button></span>`
+        :`<span class="gb"><button class="btn ghost sm" onclick="editGame('${g.id}')">Edit</button><button class="btn ghost sm ${UI.confirm==='g'+g.id?'warn':''}" onclick="delGame('${g.id}')">${UI.confirm==='g'+g.id?'Tap again':'Delete'}</button></span>`;
+      h+=`<div class="game"><div class="hd"><span class="small mute">O-D-Off<br>${n3}v${n3}</span>${sc3}${bt3}</div>${g.teams.map(t=>`<div class="tm ${t.s===top&&top>0?'w':''}"><b>${esc(t.name)} ${t.s}</b>: ${nms(t.ids)}</div>`).join('')}${ed3?'<div class="small mute" style="margin-top:6px">Scores are in the order shown. Saving recalculates every rating.</div>':''}</div>`;
+      continue;
+    }
     const n=g.n||g.A.length, c=catFor(n), aw=g.sA>g.sB, bw=g.sB>g.sA, D=P.D[g.id]||{};
     const names=(ids,win)=>ids.map(i=>{const dl=D[i]&&D[i].overall; return `${esc(pname(i))}${dl!=null?` <span class="delta ${dl>=0?'pos':'neg'}">${dl>=0?'+':''}${dl.toFixed(0)}</span>`:''}`;}).join(', ');
     const ed=UI.editG===g.id;
@@ -848,7 +951,7 @@ function vData(){
   <p class="small mute" style="margin-top:-4px">K-factor is how far one game moves ratings. 32 suits a small group. Each player's first 10 games in a format count 1.5x so ratings settle quickly.</p>
   <label class="chk"><input type="checkbox" ${s.mov?'checked':''} onchange="setSetting('mov',this.checked)"><span>Scale changes by score margin. A 7-1 win moves ratings up to 1.5x more than a 7-6 win.</span></label>
   <h3>How ratings work</h3>
-  <p class="small">Each team's strength is the average rating of its players. The expected result comes from the gap between the two averages, and every player on a team gains or loses the same amount. Overall counts every game. The 3v3, 5v5 and 7v7 ratings only count games of that size, so you get a separate read on each format. Other sizes (4v4 and so on) still count toward Overall.</p>
+  <p class="small">Each team's strength is the average rating of its players. The expected result comes from the gap between the two averages, and every player on a team gains or loses the same amount. Overall counts every game. The 3v3, 5v5 and 7v7 ratings only count games of that size, so you get a separate read on each format. Other sizes (4v4 and so on) still count toward Overall. In a three-team O-D-Off game, each pair of teams is compared by total score and the change is split between the two comparisons, so one game moves ratings about like a normal game.</p>
   ${accessHtml()}
   <h3>Back up your data</h3>
   <p class="small mute">Copy this text somewhere safe. Paste it back below to restore.</p>
@@ -879,6 +982,7 @@ function render(){
 (async function init(){
   PASS=lsGet(PASS_KEY)||null;
   try{const c=JSON.parse(lsGet(CACHE_KEY)||'null'); if(c&&c.data){S=normalize(c.data);}}catch(e){}
+  try{const o=JSON.parse(lsGet(ODO_KEY)||'null'); if(o&&o.nid){UI.odoNid=o.nid;UI.odoSel=o.sel||[];UI.odoS=o.s||[0,0,0];}}catch(e){}
   compute(); render();
   try{ await pull(); loaded=true; setSync('ok'); }
   catch(e){
