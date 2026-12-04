@@ -116,6 +116,9 @@ textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12p
 .lb.d{background:var(--dk-bg);border-color:var(--dk-line);color:var(--dk-ink)}
 .counts{display:flex;gap:16px;font-size:15px;padding:6px 0;border-bottom:2px solid var(--line)}
 .counts b{font-family:var(--display);font-size:20px}
+.rrow .lsel{gap:6px}
+.rrow .lb{width:40px;height:38px;font-size:18px;border-radius:8px}
+.rmore{display:flex;gap:8px;padding:6px 4px 10px;border-bottom:1px solid var(--line)}
 .rrow{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
 .rrow .tog{flex:1;min-width:0;display:flex;align-items:center;gap:12px;background:none;border:none;text-align:left;padding:10px 4px}
 .rrow .nm{min-width:0}.rrow .nm b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px}
@@ -164,12 +167,12 @@ textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12p
 <body>
 <div id="app"></div>
 <script>
-const APP_VERSION='v1.8';
+const APP_VERSION='v2.0';
 const KEY='ultimate-elo:v1';
 const CATS=['overall','3v3','5v5','7v7'];
 const CATNAME={overall:'Overall','3v3':'3v3','5v5':'5v5','7v7':'7v7'};
 let S={players:[],games:[],settings:{k:32,start:1000,mov:true},out:{},hereDate:'',injured:{},lines:{},night:null};
-let UI={tab:'board',cat:'overall',pid:null,pcat:'overall',assign:{},tn:0,tg:0,tm:null,lf:7,field:0,sel:null,subMode:'mid',rrn:3,rrt:0,rredit:false,rract:0,pendingM:null,sA:0,sB:0,confirm:null,msg:'',err:false,editG:null,sync:'loading',unlock:false,lockMsg:'',imp:''};
+let UI={tab:'board',cat:'overall',pid:null,pcat:'overall',assign:{},tn:0,tg:0,tm:null,lf:7,field:0,sel:null,lmode:'elo',mA:null,mB:null,showSched:false,rmore:null,rrn:3,rrt:0,rredit:false,rract:0,pendingM:null,sA:0,sB:0,confirm:null,msg:'',err:false,editG:null,sync:'loading',unlock:false,lockMsg:'',imp:''};
 let P=null;
 
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -189,7 +192,6 @@ function normalize(d){
   d=d||{};
   const n={players:d.players||[],games:d.games||[],settings:Object.assign({k:32,start:1000,mov:true},d.settings||{}),out:d.out||{},hereDate:d.hereDate||'',injured:d.injured||{},lines:d.lines||{},night:d.night||null};
   if(n.hereDate!==today()){n.out={};n.hereDate=today();} // "out today" resets each day
-  if(n.night&&n.night.date!==today()) n.night=null; // tonight's teams reset each day
   return n;
 }
 async function rpc(name,body){
@@ -316,37 +318,11 @@ const effR=(id,c)=>(c!=='overall'&&P.N[id][c]>=3)?P.R[id][c]:P.R[id].overall;
 const pct=(w,l,t)=>{const g=w+l+t;return g?Math.round((w+t/2)/g*100):0};
 const recStr=r=>`${r.w}-${r.l}${r.t?'-'+r.t:''}`;
 
-function balance(ids){
-  const n=ids.length;
-  if(n<2||n%2) return null;
-  if(n>16) return 'big';
-  const c=catFor(n/2), half=n/2;
-  const r=ids.map(i=>effR(i,c)), total=r.reduce((a,b)=>a+b,0);
-  const out=[];
-  for(let m=1;m<(1<<n);m+=2){ // player 0 always on Light, avoids mirrored duplicates
-    let cnt=0,sum=0;
-    for(let b=0;b<n;b++) if(m&(1<<b)){cnt++;sum+=r[b];}
-    if(cnt!==half) continue;
-    out.push({m,diff:Math.abs(2*sum-total)/half});
-  }
-  out.sort((a,b)=>a.diff-b.diff);
-  const best=out[0].diff, near=out.filter(o=>o.diff<=best+4);
-  const pick=near[Math.floor(Math.random()*near.length)];
-  const A=[],B=[];
-  ids.forEach((id,b)=>(pick.m&(1<<b)?A:B).push(id));
-  return {A,B};
-}
-
 /* ---------- actions ---------- */
 function go(tab){UI.tab=tab;UI.pid=null;UI.msg='';UI.confirm=null;UI.editG=null;UI.sel=null;render();}
 function setCat(c){UI.cat=c;render();}
 function openPlayer(id){UI.pid=id;UI.pcat=UI.cat;UI.tab='board';render();window.scrollTo(0,0);}
 function setPcat(c){UI.pcat=c;render();}
-function cyc(id){UI.assign[id]=((UI.assign[id]||0)+1)%3;UI.pendingM=null;render();}
-function clearTeams(){UI.assign={};UI.field=0;UI.pendingM=null;UI.msg='';render();}
-function setField(k){UI.field=k;render();}
-function fieldSize(A,B){const m=Math.min(A.length,B.length); return (UI.field&&UI.field<=m)?UI.field:Math.min(m,7);}
-function side(n){return S.players.filter(p=>UI.assign[p.id]===n).map(p=>p.id);}
 function step(w,d){const k=w==='A'?'sA':'sB';UI['s'+w]=Math.max(0,(+UI[k]||0)+d);render();}
 function addNames(raw){
   const names=String(raw||'').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
@@ -362,10 +338,6 @@ function addNames(raw){
   if(skipped.length) msg+=(msg?' ':'')+`Already on the roster: ${skipped.join(', ')}.`;
   if(!msg) msg='Type a name first.';
   UI.msg=msg; UI.err=!added.length;
-}
-function addPlayer(){
-  if(!canEdit()) return; // quick add from the Log game tab
-  const el=$('np'); addNames(el.value); render(); const e=$('np'); if(e) e.focus();
 }
 function rosterAdd(){
   if(!canEdit()) return;
@@ -386,16 +358,14 @@ function toggleInjured(id){
 function allIn(){if(!canEdit())return;S.out={};UI.tm=null;save();render();}
 /* ---------- round robin: balanced or hand-picked teams for the night ---------- */
 const hereId=id=>{const p=S.players.find(p=>p.id===id);return !!p&&isHere(p);};
-const rrState=()=>(S.night&&S.night.date===today())?S.night:null;
+const rrState=()=>S.night||null;
 function setRrn(k){UI.rrn=k;UI.rrt=0;render();}
 function setRrt(k){UI.rrt=k;render();}
-function setSubMode(m){UI.subMode=m;render();}
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
-function pickSubs(pool,count,mode){ // pool is sorted strongest first
+function pickSubs(pool,count){ // pool is sorted strongest first
   if(count<=0) return [];
-  if(mode==='low') return pool.slice(pool.length-count);
   const m=pool.length, q=i=>m>1?1-i/(m-1):0.5; // 1 = strongest, 0 = weakest
-  const w=i=>mode==='random'?1:Math.exp(-Math.pow(q(i)-0.4,2)/(2*0.25*0.25)); // middle, a bit below center, wide spread
+  const w=i=>Math.exp(-Math.pow(q(i)-0.4,2)/(2*0.25*0.25)); // middle, a bit below center, wide spread
   const chosen=new Set();
   for(let k=0;k<count;k++){
     let tot=0; for(let i=0;i<m;i++) if(!chosen.has(i)) tot+=w(i);
@@ -441,7 +411,7 @@ function makeRR(){
   if(maxT<2){UI.msg=`Round robin needs at least ${2*n} players for teams of ${n}.`;UI.err=true;return render();}
   const c=catFor(n), pool=shuffle(S.players.filter(isHere).map(p=>p.id));
   pool.sort((x,y)=>effR(y,c)-effR(x,c)); // strongest first, ties stay in random order
-  const subs=pickSubs(pool,pool.length-t*n,UI.subMode||'mid'), subSet=new Set(subs);
+  const subs=pickSubs(pool,pool.length-t*n), subSet=new Set(subs);
   const teams=partitionFull(pool.filter(i=>!subSet.has(i)),subs,t,n,c);
   const id=uid();
   S.night={id,date:today(),n,src:'elo',teams:teams.map((tm,k)=>({id:id+'-'+(k+1),name:'Team '+(k+1),players:tm.players,subs:tm.subs}))};
@@ -485,15 +455,6 @@ function rrClear(){
   if(UI.confirm!=='rrclear'){UI.confirm='rrclear';return render();}
   S.night=null; UI.rredit=false; UI.confirm=null; save(); render();
 }
-function rrToLog(a,b){
-  const nt=rrState(); if(!nt) return; const A=nt.teams[a], B=nt.teams[b];
-  UI.assign={};
-  [...A.players,...(A.subs||[])].filter(hereId).forEach(i=>UI.assign[i]=1);
-  [...B.players,...(B.subs||[])].filter(hereId).forEach(i=>UI.assign[i]=2);
-  UI.field=nt.n; UI.pendingM=[A.id,B.id]; UI.sA=0;UI.sB=0;UI.tab='log';UI.pid=null;UI.confirm=null;UI.err=false;
-  UI.msg=`${A.name} is Light and ${B.name} is Dark. Play the game, then enter the score.`;
-  render();window.scrollTo(0,0);
-}
 function rrLocate(nt,id){
   for(let t=0;t<nt.teams.length;t++) for(const l of ['players','subs']){ const i=(nt.teams[t][l]||[]).indexOf(id); if(i>=0) return {t,l,i}; }
   return null;
@@ -532,42 +493,62 @@ function rrSchedule(T){ // circle method: everyone plays everyone once, odd coun
   }
   return rounds;
 }
-function rrResults(nt){
+function rrResults(nt){ // every game between tonight's teams counts, in any order and any number of times
   const idx={}; nt.teams.forEach((t,k)=>idx[t.id]=k);
-  const t0=today(), played={}, stand=nt.teams.map(()=>({w:0,l:0,t:0,pf:0,pa:0}));
-  S.games.forEach(g=>{
+  const played={}, stand=nt.teams.map(()=>({w:0,l:0,t:0,pf:0,pa:0})); let count=0;
+  [...S.games].sort((x,y)=>x.t-y.t).forEach(g=>{
     if(!g.m||idx[g.m[0]]===undefined||idx[g.m[1]]===undefined) return;
-    if(new Date(g.t).toLocaleDateString('en-CA')!==t0) return;
-    const a=idx[g.m[0]], b=idx[g.m[1]];
+    const a=idx[g.m[0]], b=idx[g.m[1]]; count++;
     played[Math.min(a,b)+'-'+Math.max(a,b)]={a,b,sA:g.sA,sB:g.sB};
+    stand[a].pf+=g.sA;stand[a].pa+=g.sB;stand[b].pf+=g.sB;stand[b].pa+=g.sA;
+    if(g.sA>g.sB){stand[a].w++;stand[b].l++;}else if(g.sA<g.sB){stand[b].w++;stand[a].l++;}else{stand[a].t++;stand[b].t++;}
   });
-  Object.values(played).forEach(({a,b,sA,sB})=>{
-    stand[a].pf+=sA;stand[a].pa+=sB;stand[b].pf+=sB;stand[b].pa+=sA;
-    if(sA>sB){stand[a].w++;stand[b].l++;}else if(sA<sB){stand[b].w++;stand[a].l++;}else{stand[a].t++;stand[b].t++;}
-  });
-  return {played,stand,count:Object.keys(played).length};
+  return {played,stand,count};
 }
-function autoBalance(){
-  const ids=[...side(1),...side(2)];
-  const r=balance(ids);
-  if(r==='big'){UI.msg='Auto-balance handles up to 16 players.';UI.err=true;}
-  else if(!r){UI.msg='Tap an even number of players (Light or Dark) first, then balance.';UI.err=true;}
-  else{ UI.assign={}; r.A.forEach(i=>UI.assign[i]=1); r.B.forEach(i=>UI.assign[i]=2); UI.msg='Teams balanced by rating. Tap again for a different split.';UI.err=false;}
-  render();
-}
-function recordGame(){
+function setLmode(m){UI.lmode=m;UI.sel=null;UI.msg='';render();}
+function setLf(k){UI.lf=k;render();}
+function setLine(id,l){
   if(!canEdit()) return;
-  const A=side(1),B=side(2);
+  if(S.lines[id]===l) delete S.lines[id]; else S.lines[id]=l; // tap the same button again to clear it
+  save(); render();
+}
+function restToD(){
+  if(!canEdit()) return;
+  S.players.forEach(p=>{ if(!S.lines[p.id]) S.lines[p.id]='D'; });
+  save(); render();
+}
+function setSide(key,k){ // choose which team is Light / Dark; picking the other side's team swaps them
+  const other=key==='mA'?'mB':'mA';
+  if(UI[other]===k) UI[other]=UI[key];
+  UI[key]=k; render();
+}
+function jumpLog(){const el=$('logbox'); if(el&&el.scrollIntoView) el.scrollIntoView({behavior:'smooth',block:'start'});}
+function rrPickMatch(a,b){UI.mA=a;UI.mB=b;render();jumpLog();}
+function rrMembers(nt,tm){ // everyone on a team; if the teams were made on an earlier day, today's attendance doesn't apply
+  const all=[...tm.players,...(tm.subs||[])].filter(id=>S.players.some(p=>p.id===id));
+  return nt.date===today()?all.filter(hereId):all;
+}
+function commitGame(A,B,n,m,label){ // one place that saves every kind of game
   const sA=parseInt($('sA').value,10), sB=parseInt($('sB').value,10);
   UI.sA=isNaN(sA)?0:sA; UI.sB=isNaN(sB)?0:sB;
-  if(!A.length||!B.length){UI.msg='Pick players for both teams first.';UI.err=true;return render();}
+  if(!A.length||!B.length){UI.msg='Both sides need players.';UI.err=true;return render();}
+  if(A.length<n||B.length<n){UI.msg=`${n}v${n} needs at least ${n} players on each side. One side has ${Math.min(A.length,B.length)} here today.`;UI.err=true;return render();}
   if(UI.sA===0&&UI.sB===0){UI.msg='Enter the final score first.';UI.err=true;return render();}
-  const n=fieldSize(A,B);
-  S.games.push({id:uid(),t:Date.now(),A,B,n,sA:UI.sA,sB:UI.sB,...(UI.pendingM?{m:UI.pendingM}:{})});
-  UI.pendingM=null;
+  S.games.push({id:uid(),t:Date.now(),A,B,n,sA:UI.sA,sB:UI.sB,...(m?{m}:{})});
   compute(); save();
-  UI.msg=`${n}v${n} recorded: ${UI.sA}-${UI.sB}.`; UI.err=false; UI.sA=0;UI.sB=0;
+  UI.msg=`${label||n+'v'+n} recorded: ${UI.sA}-${UI.sB}.`; UI.err=false; UI.sA=0; UI.sB=0;
   render();
+}
+function rrRecord(){
+  if(!canEdit()) return;
+  const nt=rrState(); if(!nt||UI.mA==null||UI.mB==null||UI.mA===UI.mB||!nt.teams[UI.mA]||!nt.teams[UI.mB]){UI.msg='Pick two different teams first.';UI.err=true;return render();}
+  const A=nt.teams[UI.mA], B=nt.teams[UI.mB];
+  commitGame(rrMembers(nt,A),rrMembers(nt,B),nt.n,[A.id,B.id],`${A.name} vs ${B.name}`);
+}
+function odRecord(){
+  if(!canEdit()) return;
+  const O=S.players.filter(p=>S.lines[p.id]==='O'&&isHere(p)).map(p=>p.id), D=S.players.filter(p=>S.lines[p.id]==='D'&&isHere(p)).map(p=>p.id);
+  commitGame(O,D,UI.lf||7,null,'O-line vs D-line');
 }
 function editGame(id){
   if(!canEdit()) return;
@@ -695,52 +676,27 @@ function vPlayer(){
 }
 
 function vRoster(){
-  let h='';
-  h+=`<h2>Roster</h2>
+  let h=`<h2>Roster</h2>
   <div class="lbl">Add players</div>
   <textarea id="rnames" rows="3" style="min-height:76px;font-family:var(--body);font-size:16px" placeholder="Type a name, or paste a list (one per line or separated by commas)" aria-label="Names to add" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();rosterAdd()}"></textarea>
   <p style="margin:8px 0 0"><button class="btn full" onclick="rosterAdd()">Add to roster</button></p>`;
   if(!S.players.length) return h+`<p class="mute">Your roster is empty. Add your whole team above. They're all counted in each practice unless you mark them out.</p>`;
   const here=S.players.filter(isHere).length, hurt=S.players.filter(p=>S.injured[p.id]).length, outN=S.players.filter(p=>S.out[p.id]&&!S.injured[p.id]).length;
-  h+=`<h3>Who's out today?</h3>
-  <div class="seg" style="align-items:center"><span class="mute" style="margin-right:auto"><b>${here}</b> playing${outN?` · ${outN} out`:''}${hurt?` · ${hurt} injured`:''}</span><button onclick="allIn()">Everyone's in</button></div>`;
+  const nO=S.players.filter(p=>S.lines[p.id]==='O').length, nD=S.players.filter(p=>S.lines[p.id]==='D').length, nN=S.players.length-nO-nD;
+  h+=`<h3>Who's playing today?</h3>
+  <div class="seg" style="align-items:center"><span class="mute" style="margin-right:auto"><b>${here}</b> playing${outN?` · ${outN} out`:''}${hurt?` · ${hurt} injured`:''}</span><button onclick="allIn()">Everyone's in</button></div>
+  <div class="counts"><span><b>${nO}</b> O-line</span><span><b>${nD}</b> D-line</span><span><b>${nN}</b> no line</span></div>
+  ${nN?`<p style="margin:8px 0 0"><button class="btn ghost" onclick="restToD()">Put the ${nN} with no line on D-line</button></p>`:''}
+  <p class="small mute" style="margin:8px 0 4px">Tap a name to mark them out today. <b>O</b> and <b>D</b> set their line for O vs D games (tap again to clear). The <b>&#8943;</b> button has Injured and Edit.</p>`;
   const ps=[...S.players].sort((a,b)=>a.name.localeCompare(b.name));
   h+=ps.map(p=>{
-    const hurt=!!S.injured[p.id], out=!hurt&&!!S.out[p.id], n=P.N[p.id].overall;
-    const sub=hurt?'<span class="small neg"><b>Injured</b> · left out of teams</span>':out?'<span class="small neg"><b>Out today</b></span>':`<span class="small mute">${n?n+' game'+(n===1?'':'s')+' · '+Math.round(P.R[p.id].overall):'No games yet'}${S.lines[p.id]?' · '+S.lines[p.id]+'-line':''}</span>`;
-    return `<div class="rrow ${hurt||out?'hurt':''}"><button class="tog" role="checkbox" aria-checked="${out}" aria-label="${esc(p.name)} out today" ${hurt?'disabled':''} onclick="toggleOut('${p.id}')"><span class="box ${out?'out':''}">${out||hurt?'&#10005;':''}</span><span class="nm"><b>${esc(p.name)}</b>${sub}</span></button><button class="btn ghost sm ${hurt?'on':''}" onclick="toggleInjured('${p.id}')" aria-pressed="${hurt}">${hurt?'Healthy':'Injured'}</button><button class="btn ghost sm" onclick="openPlayer('${p.id}')">Edit</button></div>`;
+    const hr=!!S.injured[p.id], out=!hr&&!!S.out[p.id], n=P.N[p.id].overall, l=S.lines[p.id]||'', more=UI.rmore===p.id;
+    const sub=hr?'<span class="small neg"><b>Injured</b> · left out of teams</span>':out?'<span class="small neg"><b>Out today</b></span>':`<span class="small mute">${n?n+' game'+(n===1?'':'s')+' · '+Math.round(P.R[p.id].overall):'No games yet'}</span>`;
+    return `<div class="rrow ${hr||out?'hurt':''}"><button class="tog" role="checkbox" aria-checked="${out}" aria-label="${esc(p.name)} out today" ${hr?'disabled':''} onclick="toggleOut('${p.id}')"><span class="box ${out?'out':''}">${out||hr?'&#10005;':''}</span><span class="nm"><b>${esc(p.name)}</b>${sub}</span></button>
+      <span class="lsel"><button class="lb ${l==='O'?'o':''}" aria-pressed="${l==='O'}" aria-label="${esc(p.name)} O-line" onclick="setLine('${p.id}','O')">O</button><button class="lb ${l==='D'?'d':''}" aria-pressed="${l==='D'}" aria-label="${esc(p.name)} D-line" onclick="setLine('${p.id}','D')">D</button></span>
+      <button class="btn ghost sm" aria-expanded="${more}" aria-label="More options for ${esc(p.name)}" onclick="UI.rmore=${more?'null':"'"+p.id+"'"};render()">&#8943;</button></div>${more?`<div class="rmore"><button class="btn ghost sm ${hr?'on':''}" onclick="toggleInjured('${p.id}')">${hr?'Mark healthy':'Mark injured'}</button><button class="btn ghost sm" onclick="openPlayer('${p.id}')">Edit or view player</button></div>`:''}`;
   }).join('');
-  return h+`<p class="small mute" style="margin-top:12px">Everyone on the roster is in by default. Tap a name to mark them out for today; that resets each day. Injured stays on until you tap Healthy, so that player is skipped every practice. Tap Edit to rename or remove someone.</p>`;
-}
-
-function vLines(){
-  const f=UI.lf||7, c=catFor(f);
-  const byName=(x,y)=>x.name.localeCompare(y.name);
-  const O=S.players.filter(p=>S.lines[p.id]==='O').sort(byName), D=S.players.filter(p=>S.lines[p.id]==='D').sort(byName), N=S.players.filter(p=>!S.lines[p.id]).sort(byName);
-  let h=`<h2>Lines</h2>`;
-  if(!S.players.length) return h+`<p class="mute">Add your players on the <button class="linkbtn" onclick="go('roster')">Roster</button> tab first.</p>`;
-  const row=p=>{
-    const l=S.lines[p.id]||'', off=!isHere(p);
-    return `<div class="lrow" style="${off?'opacity:.55':''}"><span class="nm"><b>${esc(p.name)}</b><span class="small mute">${Math.round(effR(p.id,c))}${off?' · '+(S.injured[p.id]?'injured':'out today'):''}</span></span>
-      <span class="lsel"><button class="lb ${l==='O'?'o':''}" aria-pressed="${l==='O'}" aria-label="${esc(p.name)} O-line" onclick="setLine('${p.id}','O')">O</button><button class="lb ${l==='D'?'d':''}" aria-pressed="${l==='D'}" aria-label="${esc(p.name)} D-line" onclick="setLine('${p.id}','D')">D</button></span></div>`;
-  };
-  h+=`<p class="small mute" style="margin:0 0 8px">Tap <b>O</b> or <b>D</b> next to each name. Tap the same button again to clear it. It's saved for every practice and for everyone.</p>
-  <div class="counts"><span><b>${O.length}</b> O-line</span><span><b>${D.length}</b> D-line</span><span><b>${N.length}</b> no line</span></div>
-  ${N.length?`<p style="margin:8px 0 0"><button class="btn ghost" onclick="restToD()">Put the ${N.length} with no line on D-line</button></p>`:''}
-  <div style="margin-top:6px">${[...S.players].sort(byName).map(row).join('')}</div>`;
-  const Oa=O.filter(isHere), Da=D.filter(isHere);
-  h+=`<h3>Matchup</h3><div class="lbl">Players on the field per side</div>
-  <div class="seg">${[3,4,5,6,7].map(k=>`<button class="${f===k?'on':''}" onclick="setLf(${k})">${k}v${k}</button>`).join('')}</div>`;
-  if(!Oa.length||!Da.length) return h+`<p class="mute">Put at least ${f} players here today on each line to see the matchup. Right now: ${Oa.length} on the O-line, ${Da.length} on the D-line.</p>`;
-  if(Oa.length<f||Da.length<f) return h+`<p class="warnline">The ${Oa.length<f?'O-line has only '+Oa.length:'D-line has only '+Da.length} here today, and ${f}v${f} needs ${f} on each side.</p>`;
-  const avg=pl=>pl.reduce((x,p)=>x+effR(p.id,c),0)/pl.length, aO=avg(Oa), aD=avg(Da);
-  const pa=Math.round(100/(1+Math.pow(10,(aD-aO)/400))), gap=Math.abs(pa-50);
-  const verdict=gap<=3?'Very even':gap<=8?'Even':(pa>50?'O-line':'D-line')+' favored';
-  h+=`<p style="margin:6px 0 0"><b>${f}v${f}: ${verdict}</b> · O-line ${Oa.length} (avg ${Math.round(aO)}) vs D-line ${Da.length} (avg ${Math.round(aD)})</p>
-  <div class="bar" aria-label="Win chance"><div class="l" style="flex:${pa} 1 0">${pa}%</div><div class="d" style="flex:${100-pa} 1 0">${100-pa}%</div></div>
-  <p class="small mute" style="margin:0">The lines aren't balanced on purpose, so the bar shows who's favored. The favored line gains little for a win and the other line gains more for an upset.</p>
-  <p style="margin:12px 0 0"><button class="btn full" onclick="linesToLog()">Log this game</button></p>`;
-  return h;
+  return h+`<p class="small mute" style="margin-top:12px">Everyone on the roster is in by default, and "out" resets each day. Injured stays on until you mark the player healthy, so they're skipped every practice.</p>`;
 }
 
 function vRREdit(nt){
@@ -765,7 +721,7 @@ function vRR(mode){
   if(!nt){
     const n=UI.rrn||3, custom=mode==='custom', {maxT,t}=rrCount(n,custom);
     h+=`<div class="lbl">Players per team</div><div class="seg">${[3,4,5,6,7].map(k=>`<button class="${n===k?'on':''}" onclick="setRrn(${k})">${k}v${k}</button>`).join('')}</div>`;
-    if(!custom&&maxT<2) return h+`<p class="warnline">A round robin needs at least ${2*n} players for teams of ${n}. ${here.length} ${here.length===1?'is':'are'} here today.</p><p class="mute small">You can still <button class="linkbtn" onclick="go('custom')">build your own teams</button>.</p>`;
+    if(!custom&&maxT<2) return h+`<p class="warnline">A round robin needs at least ${2*n} players for teams of ${n}. ${here.length} ${here.length===1?'is':'are'} here today.</p><p class="mute small">You can still <button class="linkbtn" onclick="setLmode('custom')">build your own teams</button>.</p>`;
     const top=custom?12:Math.min(maxT,12);
     h+=`<div class="lbl" style="margin-top:6px">Number of teams</div><div class="seg">${Array.from({length:top-1},(_,i)=>i+2).map(k=>`<button class="${t===k?'on':''}" onclick="setRrt(${k})">${k}</button>`).join('')}</div>`;
     const extra=here.length-t*n;
@@ -773,13 +729,12 @@ function vRR(mode){
     if(custom){
       h+=`<p class="small mute">${extra<0?`You're ${-extra} player${extra<-1?'s':''} short of filling every team.`:extra>0?`${extra} extra player${extra>1?'s':''} will be left over to place as subs.`:'Every player fits on a team.'} You'll pick a team, then tap the players who belong on it.</p>
       <p><button class="btn full" onclick="startManual()">Start building teams</button></p>
-      <p class="small mute">Prefer to let ratings do it? Use <button class="linkbtn" onclick="go('elo')">Elo Teams</button>.</p>`;
+      <p class="small mute">Prefer to let ratings do it? Use <button class="linkbtn" onclick="setLmode('elo')">Elo teams</button>.</p>`;
     }else{
-      if(extra>0) h+=`<div class="lbl" style="margin-top:6px">Who subs?</div><div class="seg"><button class="${(UI.subMode||'mid')==='mid'?'on':''}" onclick="setSubMode('mid')">Middle (recommended)</button><button class="${UI.subMode==='low'?'on':''}" onclick="setSubMode('low')">Lowest</button><button class="${UI.subMode==='random'?'on':''}" onclick="setSubMode('random')">Random</button></div>
-      <p class="small mute" style="margin:0 0 6px">${{mid:'Subs come mostly from the middle of the ratings, with a wide spread and a lean toward the lower half. The very top players almost never sub.',low:'The lowest-rated players are the subs.',random:'Subs are picked completely at random.'}[UI.subMode||'mid']} Teams are balanced on the average of everyone on the team, subs included.</p>`;
-      h+=`<p class="small mute">Every team plays every other team once, and all teams are balanced to the same average rating.</p>
+      if(extra>0) h+=`<p class="small mute" style="margin:0 0 6px">Subs come mostly from the middle of the ratings, so they are good replacements for average players. Teams are balanced on the average of everyone on the team, subs included.</p>`;
+      h+=`<p class="small mute">All teams are balanced to the same average rating.</p>
       <p><button class="btn full" onclick="makeRR()">Make balanced teams</button></p>
-      <p class="small mute">Want to choose the teams yourself? Use <button class="linkbtn" onclick="go('custom')">Custom Teams</button>.</p>`;
+      <p class="small mute">Want to choose the teams yourself? Use <button class="linkbtn" onclick="setLmode('custom')">Custom teams</button>.</p>`;
     }
     return h;
   }
@@ -793,65 +748,74 @@ function vRR(mode){
   const loose=here.filter(p=>!onTeam.has(p.id)).sort((a,b)=>effR(b.id,c)-effR(a.id,c));
   const selLoc=UI.sel?rrLocate(nt,UI.sel):null;
   const prow=(i,sub)=>`<button class="tp pbtn ${sub?'subrow':''} ${UI.sel===i?'sel':''}" onclick="rrPick('${i}')"><span>${esc(pname(i))}${sub?' <em class="subtag">sub</em>':''}</span><span class="num">${Math.round(effR(i,c))}</span></button>`;
-  h+=`<h3 style="margin-top:6px">Tonight's teams</h3>
+  h+=`<h3 style="margin-top:6px">${nt.date===today()?"Tonight's teams":'Teams from '+new Date(nt.date+'T12:00:00').toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'})} <button class="linkbtn" style="font-size:14px;font-weight:600" onclick="jumpLog()">Log a game &darr;</button></h3>
   <p class="small mute" style="margin:0 0 6px">${nt.src==='custom'?'Custom teams':'Elo-balanced teams'}${nt.edited?', adjusted':''} · ${T.length} teams of ${nt.n}${subTotal?` + <b>${subTotal} sub${subTotal===1?'':'s'}</b>`:''}${real.length>1?` · averages (subs included) within <b>${Math.round(spread)}</b> point${Math.round(spread)===1?'':'s'}`:''}</p>
   ${UI.sel?`<div class="msg" style="margin-bottom:8px"><b>${esc(pname(UI.sel))}</b> selected. Tap a player on another team to swap, or tap <b>Move here</b> on a team. <button class="linkbtn" onclick="UI.sel=null;render()">Cancel</button></div>`:`<p class="small mute" style="margin:0 0 8px">To adjust, tap a player and then tap who to swap with. Team averages update right away.</p>`}
   <div class="tcols">${T.map((x,k)=>`<div class="tcol neutral"><div class="th"><b>${esc(x.tm.name)}</b><span class="small">avg ${avgs[k]===null?'-':Math.round(avgs[k])}</span></div>${UI.sel&&!(selLoc&&selLoc.t===k)?`<button class="linkbtn move" onclick="rrMoveTo(${k})">Move here</button>`:''}${[...x.pl].sort((a,b)=>effR(b,c)-effR(a,c)).map(i=>prow(i,false)).join('')}${x.sub.map(i=>prow(i,true)).join('')}</div>`).join('')}</div>
   ${loose.length?`<div class="tcol neutral" style="margin-top:10px"><div class="th"><b>Not on a team</b><span class="small">${loose.length}</span></div>${loose.map(p=>prow(p.id,false)).join('')}</div>`:''}`;
-  const sched=rrSchedule(T.length), nm=k=>esc(nt.teams[k].name);
-  h+=`<h3>Schedule</h3>`+sched.map((rd,ri)=>`<div class="date" style="margin-top:10px">Round ${ri+1}</div>`+rd.pairs.map(([a,b])=>{
-    const pl=res.played[Math.min(a,b)+'-'+Math.max(a,b)];
-    let right=`<button class="btn ghost sm" onclick="rrToLog(${a},${b})">Log</button>`, left=`${nm(a)} <span class="mute">vs</span> ${nm(b)}`;
-    if(pl){const sa=pl.a===a?pl.sA:pl.sB, sb=pl.a===a?pl.sB:pl.sA; left=`<span class="${sa>sb?'w':''}">${nm(a)}</span> <span class="mute">vs</span> <span class="${sb>sa?'w':''}">${nm(b)}</span>`; right=`<span class="ms">${sa}&ndash;${sb}</span>`;}
-    return `<div class="match"><span>${left}</span>${right}</div>`;
-  }).join('')+(rd.bye.length?`<div class="small mute" style="padding:6px 2px">Bye: ${rd.bye.map(nm).join(', ')}</div>`:'')).join('');
-  const order=T.map((_,k)=>k).sort((a,b)=>res.stand[b].w-res.stand[a].w||(res.stand[b].pf-res.stand[b].pa)-(res.stand[a].pf-res.stand[a].pa));
-  h+=`<h3>Standings</h3>${res.count?`<table><tr><th>Team</th><th class="r">W-L</th><th class="r">Pts +/-</th></tr>${order.map(k=>{const st=res.stand[k],d=st.pf-st.pa;return `<tr><td>${nm(k)}</td><td class="r">${st.w}-${st.l}${st.t?'-'+st.t:''}</td><td class="r ${d>0?'pos':d<0?'neg':''}">${d>0?'+':''}${d}</td></tr>`;}).join('')}</table>`:`<p class="small mute">Standings appear after the first game is logged.</p>`}
-  <h3>Manage</h3>
-  <div class="seg"><button onclick="rrEdit()">Rebuild by hand</button><button class="${UI.confirm==='rrmake'?'warn':''}" onclick="rrRemake()">${UI.confirm==='rrmake'?'Tap again: remake and reset results':'Remake balanced'}</button><button class="${UI.confirm==='rrclear'?'warn':''}" onclick="rrClear()">${UI.confirm==='rrclear'?'Tap again to clear':'Clear tonight'}</button></div>
-  <p class="small mute">Teams stay the same until tomorrow, on every phone, and the Elo Teams and Custom Teams tabs show the same set. Games logged from the schedule count toward ratings like any other game.</p>`;
+  const nm=k=>esc(nt.teams[k].name), idx={}; nt.teams.forEach((t,k)=>idx[t.id]=k);
+  const sideRow=(lab,key,sw)=>`<div class="lbl" style="margin-top:8px"><span class="sw ${sw}"></span>${lab}</div><div class="seg">${nt.teams.map((t,k)=>`<button class="${UI[key]===k?'on':''}" onclick="setSide('${key}',${k})">${esc(t.name)}</button>`).join('')}</div>`;
+  h+=`<h3 id="logbox">Log a game</h3><p class="small mute" style="margin:0 0 2px">Pick any two teams. They can play each other as many times as you like, so this works for king of the hill or any order you want. Picking a team that's already on the other side swaps the sides.</p>`+sideRow('Light team','mA','lt')+sideRow('Dark team','mB','dk');
+  const ia=UI.mA, ib=UI.mB;
+  if(ia!=null&&ib!=null&&ia!==ib&&nt.teams[ia]&&nt.teams[ib]){
+    const A=nt.teams[ia], B=nt.teams[ib], ma=rrMembers(nt,A), mb=rrMembers(nt,B);
+    const avg=ids=>ids.length?ids.reduce((q,i)=>q+effR(i,c),0)/ids.length:0, pa=Math.round(100/(1+Math.pow(10,(avg(mb)-avg(ma))/400)));
+    h+=`<p style="margin:12px 0 0"><b>${esc(A.name)}</b> vs <b>${esc(B.name)}</b> · ${nt.n}v${nt.n}</p>
+    <div class="bar" aria-label="Win chance"><div class="l" style="flex:${pa} 1 0">${pa}%</div><div class="d" style="flex:${100-pa} 1 0">${100-pa}%</div></div>
+    ${ma.length<nt.n||mb.length<nt.n?`<p class="warnline">${ma.length<nt.n?esc(A.name)+' has only '+ma.length:esc(B.name)+' has only '+mb.length} here, and ${nt.n}v${nt.n} needs ${nt.n} on each side.</p>`:''}
+    ${scoreBox(A.name,B.name)}
+    <button class="btn full" onclick="rrRecord()">Record game</button>`;
+  } else h+=`<p class="small mute" style="margin:10px 0 0">Choose a team for each side to enter the score.</p>`;
+  const recent=[...S.games].filter(g=>g.m&&idx[g.m[0]]!==undefined&&idx[g.m[1]]!==undefined).sort((x,y)=>y.t-x.t);
+  if(recent.length) h+=`<h3>Games with these teams <span class="small mute" style="font-family:var(--body);font-weight:400">${recent.length}</span></h3>`+recent.slice(0,6).map(g=>{const a=idx[g.m[0]],b=idx[g.m[1]];return `<div class="match"><span><span class="${g.sA>g.sB?'w':''}">${nm(a)}</span> <b>${g.sA}</b> &ndash; <b>${g.sB}</b> <span class="${g.sB>g.sA?'w':''}">${nm(b)}</span></span></div>`;}).join('')+`<p class="small mute" style="margin:6px 0 0">To fix a score or remove a game, use the Games tab.</p>`;
+  const order=T.map((_,k)=>k).sort((x,y)=>res.stand[y].w-res.stand[x].w||(res.stand[y].pf-res.stand[y].pa)-(res.stand[x].pf-res.stand[x].pa));
+  h+=`<h3>Standings</h3>${res.count?`<table><tr><th>Team</th><th class="r">W-L</th><th class="r">Pts +/-</th></tr>${order.map(k=>{const st=res.stand[k],d=st.pf-st.pa;return `<tr><td>${nm(k)}</td><td class="r">${st.w}-${st.l}${st.t?'-'+st.t:''}</td><td class="r ${d>0?'pos':d<0?'neg':''}">${d>0?'+':''}${d}</td></tr>`;}).join('')}</table>`:`<p class="small mute">Standings appear after the first game is logged.</p>`}`;
+  h+=`<h3>Round robin schedule</h3>`;
+  if(!UI.showSched) h+=`<p class="small mute" style="margin:0 0 6px">Optional. Handy if you want every team to play every other team once.</p><button class="btn ghost" onclick="UI.showSched=true;render()">Show schedule</button>`;
+  else{
+    h+=`<button class="btn ghost sm" onclick="UI.showSched=false;render()">Hide schedule</button>`+rrSchedule(T.length).map((rd,ri)=>`<div class="date" style="margin-top:10px">Round ${ri+1}</div>`+rd.pairs.map(([a,b])=>{
+      const pl=res.played[Math.min(a,b)+'-'+Math.max(a,b)];
+      let right=`<button class="btn ghost sm" onclick="rrPickMatch(${a},${b})">Log</button>`, left=`${nm(a)} <span class="mute">vs</span> ${nm(b)}`;
+      if(pl){const sa=pl.a===a?pl.sA:pl.sB, sb=pl.a===a?pl.sB:pl.sA; left=`<span class="${sa>sb?'w':''}">${nm(a)}</span> <span class="mute">vs</span> <span class="${sb>sa?'w':''}">${nm(b)}</span>`; right=`<span class="ms">${sa}&ndash;${sb}</span>`;}
+      return `<div class="match"><span>${left}</span>${right}</div>`;
+    }).join('')+(rd.bye.length?`<div class="small mute" style="padding:6px 2px">Bye: ${rd.bye.map(nm).join(', ')}</div>`:'')).join('');
+  }
+  h+=`<h3>Manage</h3>
+  <div class="seg"><button onclick="rrEdit()">Rebuild by hand</button><button class="${UI.confirm==='rrmake'?'warn':''}" onclick="rrRemake()">${UI.confirm==='rrmake'?'Tap again: remake and reset results':'Remake balanced'}</button><button class="${UI.confirm==='rrclear'?'warn':''}" onclick="rrClear()">${UI.confirm==='rrclear'?'Tap again to clear':'Clear these teams'}</button></div>
+  <p class="small mute">These teams stay on every phone until you clear or remake them, so you can still log games the next day. Games count toward ratings like any other game.</p>`;
   return h;
 }
 
-function teamsHead(title){
-  const here=S.players.filter(isHere).length;
-  if(!S.players.length) return `<h2>${title}</h2><p class="mute">Add your players on the <button class="linkbtn" onclick="go('roster')">Roster</button> tab first.</p>`;
-  return `<h2>${title}</h2><p class="mute" style="margin:0 0 12px"><b>${here}</b> playing today${S.players.some(p=>S.injured[p.id])?` (${S.players.filter(p=>S.injured[p.id]).length} injured, left out)`:''}. <button class="linkbtn" onclick="go('roster')">Change who's out</button></p>`;
+function scoreBox(la,lb){
+  return `<div class="scores"><div><div class="lbl"><span class="sw lt"></span>${esc(la)} score</div><div class="step"><button onclick="step('A',-1)" aria-label="${esc(la)} minus one">&minus;</button><input id="sA" type="number" inputmode="numeric" min="0" value="${UI.sA}" oninput="UI.sA=+this.value"><button onclick="step('A',1)" aria-label="${esc(la)} plus one">+</button></div></div>
+  <div><div class="lbl"><span class="sw dk"></span>${esc(lb)} score</div><div class="step"><button onclick="step('B',-1)" aria-label="${esc(lb)} minus one">&minus;</button><input id="sB" type="number" inputmode="numeric" min="0" value="${UI.sB}" oninput="UI.sB=+this.value"><button onclick="step('B',1)" aria-label="${esc(lb)} plus one">+</button></div></div></div>`;
 }
-function vElo(){ return teamsHead('Elo teams')+(S.players.length?vRR('elo'):''); }
-function vCustom(){ return teamsHead('Custom teams')+(S.players.length?vRR('custom'):''); }
-
+function vOD(){
+  const f=UI.lf||7, c=catFor(f);
+  const Oa=S.players.filter(p=>S.lines[p.id]==='O'&&isHere(p)), Da=S.players.filter(p=>S.lines[p.id]==='D'&&isHere(p));
+  let h=`<p class="small mute" style="margin:0 0 6px">Set each player's line with the <b>O</b> and <b>D</b> buttons on the <button class="linkbtn" onclick="go('roster')">Roster</button> tab. Lines are saved for every practice.</p>
+  <div class="counts"><span><b>${Oa.length}</b> O-line here</span><span><b>${Da.length}</b> D-line here</span></div>
+  <div class="lbl" style="margin-top:10px">Players on the field per side</div>
+  <div class="seg">${[3,4,5,6,7].map(k=>`<button class="${f===k?'on':''}" onclick="setLf(${k})">${k}v${k}</button>`).join('')}</div>`;
+  if(!Oa.length||!Da.length) return h+`<p class="mute">Put players on both lines on the Roster tab to see the matchup. Right now: ${Oa.length} on the O-line, ${Da.length} on the D-line.</p>`;
+  if(Oa.length<f||Da.length<f) return h+`<p class="warnline">The ${Oa.length<f?'O-line has only '+Oa.length:'D-line has only '+Da.length} here today, and ${f}v${f} needs ${f} on each side.</p>`;
+  const avg=pl=>pl.reduce((x,p)=>x+effR(p.id,c),0)/pl.length, aO=avg(Oa), aD=avg(Da);
+  const pa=Math.round(100/(1+Math.pow(10,(aD-aO)/400))), gap=Math.abs(pa-50);
+  const verdict=gap<=3?'Very even':gap<=8?'Even':(pa>50?'O-line':'D-line')+' favored';
+  h+=`<p style="margin:8px 0 0"><b>${f}v${f}: ${verdict}</b> · O-line ${Oa.length} (avg ${Math.round(aO)}) vs D-line ${Da.length} (avg ${Math.round(aD)})</p>
+  <div class="bar" aria-label="Win chance"><div class="l" style="flex:${pa} 1 0">${pa}%</div><div class="d" style="flex:${100-pa} 1 0">${100-pa}%</div></div>
+  <p class="small mute" style="margin:0">The lines aren't balanced on purpose, so the bar shows who's favored. The favored line gains little for a win and the other line gains more for an upset. O-line is logged as Light and D-line as Dark.</p>
+  <h3 id="logbox">Score</h3>${scoreBox('O-line','D-line')}
+  <button class="btn full" onclick="odRecord()">Record game</button>`;
+  return h;
+}
 function vLog(){
-  const A=side(1),B=side(2);
-  let h='';
-  const sorted=S.players.filter(isHere).sort((a,b)=>a.name.localeCompare(b.name));
-  if(!S.players.length) h+=`<p class="mute">No one on the roster yet. <button class="linkbtn" onclick="go('roster')">Add your players</button> first.</p>`;
-  else if(!sorted.length) h+=`<p class="mute">No one is available today. <button class="linkbtn" onclick="go('roster')">Check who's out or injured</button> on the Roster tab.</p>`;
-  else h+=`<p class="mute small" style="margin:0 0 4px">Running a round robin? Build tonight's teams on <button class="linkbtn" onclick="go('custom')">Custom Teams</button> or <button class="linkbtn" onclick="go('elo')">Elo Teams</button> and log each game from the schedule. For a one-off game, tap a name to cycle: Light, Dark, sitting out. Someone not here? <button class="linkbtn" onclick="go('roster')">Mark them out</button></p>`;
-  h+=`<div class="chips">${sorted.map(p=>{
-    const a=UI.assign[p.id]||0, cls=a===1?'lt':a===2?'dk':'';
-    return `<button class="chip ${cls}" onclick="cyc('${p.id}')" aria-label="${esc(p.name)}: ${['sitting out','Light','Dark'][a]}"><b>${esc(p.name)}</b><span>${Math.round(P.R[p.id].overall)}${a?' · '+(a===1?'Light':'Dark'):''}</span></button>`;
-  }).join('')}</div>`;
-  h+=`<div class="add"><input type="text" id="np" placeholder="Add a new player" aria-label="New player name" onkeydown="if(event.key==='Enter')addPlayer()"><button class="btn ghost" onclick="addPlayer()">Add</button></div>`;
-  h+=`<div class="seg" style="margin-top:14px"><button onclick="autoBalance()">Balance teams</button><button onclick="clearTeams()">Clear teams</button></div>`;
-  h+=`<div class="sides"><span><span class="sw lt"></span>Light ${A.length}</span><span><span class="sw dk"></span>Dark ${B.length}</span></div>`;
-  const fs=(A.length&&B.length)?fieldSize(A,B):0;
-  if(fs&&(A.length!==B.length||A.length>7)){
-    h+=`<div class="lbl" style="margin-top:10px">Players on the field per side</div><div class="seg">${[3,4,5,6,7].filter(k=>k<=Math.min(A.length,B.length)).map(k=>`<button class="${fs===k?'on':''}" onclick="setField(${k})">${k}v${k}</button>`).join('')}</div>
-    <p class="small mute" style="margin:0 0 6px">${A.length} Light and ${B.length} Dark players rotate, ${fs} on the field at a time. Everyone listed gets the rating change.</p>`;
-  }
-  if(fs){
-    const c=catFor(fs), avg=ids=>ids.reduce((s,i)=>s+effR(i,c),0)/ids.length;
-    const e=1/(1+Math.pow(10,(avg(B)-avg(A))/400)), pa=Math.round(e*100);
-    h+=`<div class="bar" aria-label="Win chance"><div class="l" style="flex:${pa} 1 0">${pa}%</div><div class="d" style="flex:${100-pa} 1 0">${100-pa}%</div></div>
-        <div class="small mute">${fs}v${fs} win chance by rating (Light vs Dark)</div>`;
-  }
-  h+=`<div class="scores">
-    <div><div class="lbl"><span class="sw lt"></span>Light score</div><div class="step"><button onclick="step('A',-1)" aria-label="Light minus one">&minus;</button><input id="sA" type="number" inputmode="numeric" min="0" value="${UI.sA}" oninput="UI.sA=+this.value"><button onclick="step('A',1)" aria-label="Light plus one">+</button></div></div>
-    <div><div class="lbl"><span class="sw dk"></span>Dark score</div><div class="step"><button onclick="step('B',-1)" aria-label="Dark minus one">&minus;</button><input id="sB" type="number" inputmode="numeric" min="0" value="${UI.sB}" oninput="UI.sB=+this.value"><button onclick="step('B',1)" aria-label="Dark plus one">+</button></div></div>
-  </div>
-  <button class="btn full" onclick="recordGame()">Record game</button>`;
-  return h;
+  const here=S.players.filter(isHere).length, hurtN=S.players.filter(p=>S.injured[p.id]).length;
+  let h=`<h2>Log game</h2>`;
+  if(!S.players.length) return h+`<p class="mute">Add your players on the <button class="linkbtn" onclick="go('roster')">Roster</button> tab first.</p>`;
+  h+=`<p class="mute" style="margin:0 0 10px"><b>${here}</b> playing today${hurtN?` (${hurtN} injured, left out)`:''}. <button class="linkbtn" onclick="go('roster')">Change who's out</button></p>
+  <div class="seg"><button class="${UI.lmode==='elo'?'on':''}" onclick="setLmode('elo')">Elo teams</button><button class="${UI.lmode==='custom'?'on':''}" onclick="setLmode('custom')">Custom teams</button><button class="${UI.lmode==='od'?'on':''}" onclick="setLmode('od')">O vs D</button></div>`;
+  return h+(UI.lmode==='od'?vOD():vRR(UI.lmode==='custom'?'custom':'elo'));
 }
 
 function vGames(){
@@ -899,8 +863,8 @@ function vData(){
 
 function render(){
   const scrollY=window.scrollY;
-  const tabs=[['board','Ratings'],['roster','Roster'],['elo','Elo Teams'],['custom','Custom Teams'],['lines','Lines'],['log','Log'],['games','Games'],['data','Data']];
-  let body = UI.tab==='board' ? (UI.pid?vPlayer():vBoard()) : UI.tab==='roster' ? vRoster() : UI.tab==='elo' ? vElo() : UI.tab==='custom' ? vCustom() : UI.tab==='lines' ? vLines() : UI.tab==='log' ? vLog() : UI.tab==='games' ? vGames() : vData();
+  const tabs=[['board','Ratings'],['roster','Roster'],['log','Log Game'],['games','Games'],['data','Data']];
+  let body = UI.tab==='board' ? (UI.pid?vPlayer():vBoard()) : UI.tab==='roster' ? vRoster() : UI.tab==='log' ? vLog() : UI.tab==='games' ? vGames() : vData();
   const unlock = UI.unlock&&!PASS ? `<div class="card" style="margin-bottom:12px"><div class="lbl">Team passcode</div>
     <div class="add"><input type="password" id="pw" placeholder="Passcode" autocomplete="off" aria-label="Team passcode" onkeydown="if(event.key==='Enter')tryUnlock()"><button class="btn" onclick="tryUnlock()">Unlock</button></div>
     <p class="small mute" style="margin:8px 0 0">Anyone can look at the ratings. The passcode is only needed to log games or change the roster, and this phone will remember it. <button class="linkbtn" onclick="UI.unlock=false;UI.lockMsg='';render()">Cancel</button></p>
